@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Grocery Billing — PDF, Excel, QR</title>
+
+<!-- Simple styles -->
+<style>
+  :root{--accent:#0b7dda;--bg:#f3f6fb;--card:#fff;--muted:#6b7280}
+  *{box-sizing:border-box}
+  body{font-family:Inter,system-ui,Arial;margin:0;padding:18px;background:var(--bg);color:#0b1220}
+  .wrap{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:1fr 380px;gap:18px}
+  .card{background:var(--card);padding:16px;border-radius:10px;box-shadow:0 6px 18px rgba(10,30,60,.06)}
+  h1{margin:0 0 8px;font-size:18px}
+  label{display:block;font-size:13px;color:var(--muted);margin-top:10px}
+  input,select,button{width:100%;padding:10px;border-radius:8px;border:1px solid #e6eef8;font-size:14px}
+  .controls{display:flex;gap:8px;margin-top:8px}
+  .controls>*{flex:1}
+  button{background:var(--accent);color:#fff;border:none;cursor:pointer}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+  table{width:100%;border-collapse:collapse;margin-top:12px}
+  th,td{padding:8px;border-bottom:1px solid #eef2f7;font-size:14px;text-align:left}
+  th{color:var(--muted);font-weight:600}
+  td.right{text-align:right}
+  .summary{margin-top:12px;padding:12px;border-radius:8px;background:#fbfdff}
+  .actions{display:flex;gap:8px;margin-top:10px}
+  .small{font-size:13px;color:var(--muted)}
+  #receipt{display:none}
+  @media print{
+    body *{visibility:hidden}
+    #receipt, #receipt *{visibility:visible}
+    #receipt{position:fixed;left:0;top:0;width:100%}
+  }
+  .qr-wrap{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <!-- MAIN -->
+  <div class="card">
+    <h1>Grocery Billing — PDF / Excel / QR</h1>
+    <div class="small">Use manual barcode or product select. PDF & Excel export, QR on receipt.</div>
+
+    <label>Barcode (manual)</label>
+    <input id="barcode" placeholder="Type barcode">
+
+    <label>Product</label>
+    <select id="product">
+      <option value="">-- Select product --</option>
+    </select>
+
+    <div class="controls">
+      <input id="price" type="number" placeholder="Price (₹)" step="0.01"/>
+      <input id="qty" type="number" placeholder="Quantity" value="1" min="1"/>
+    </div>
+
+    <div class="controls" style="margin-top:10px">
+      <button id="addBtn">Add to Bill</button>
+      <button id="clearBtn" class="ghost">Clear</button>
+    </div>
+
+    <table id="bill">
+      <thead><tr><th>Item</th><th>Qty</th><th class="right">Rate</th><th class="right">Total</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <div class="summary">
+      <div class="small">Subtotal: ₹ <span id="sub">0.00</span></div>
+      <div class="small">GST (5%): ₹ <span id="gst">0.00</span></div>
+      <div class="small">Discount: ₹ <input id="discount" type="number" value="0" min="0" style="width:120px;display:inline-block;margin-left:8px"></div>
+      <h3 style="margin-top:8px">Grand Total: ₹ <span id="grand">0.00</span></h3>
+
+      <div class="actions">
+        <button id="printBtn">Print</button>
+        <button id="pdfBtn" class="ghost">Save as PDF</button>
+        <button id="excelBtn" class="ghost">Export Excel</button>
+        <button id="qrBtn" class="ghost">Generate QR</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PRODUCT MASTER -->
+  <div class="card">
+    <h1>Product Master</h1>
+    <div class="small">Edit the PRODUCTS array in the script to change items.</div>
+    <table id="master">
+      <thead><tr><th>Barcode</th><th>Product</th><th class="right">Price</th></tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <hr style="margin:12px 0;border:none;border-top:1px solid #eef2f7">
+    <div class="small">Extras: PDF uses html2canvas + jsPDF; Excel uses SheetJS; QR uses QRCode.js</div>
+  </div>
+
+</div>
+
+<!-- PRINTABLE RECEIPT (hidden) -->
+<div id="receipt">
+  <div style="width:720px;padding:18px;font-family:Arial,Helvetica,sans-serif;">
+    <h2 style="margin:0 0 6px">Supermarket Receipt</h2>
+    <div id="billMeta" style="display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <div id="billNo">Bill No: -</div>
+        <div id="billDate">Date: -</div>
+      </div>
+      <div class="qr-wrap">
+        <div id="qrcode"></div>
+      </div>
+    </div>
+    <hr style="margin:8px 0">
+    <table style="width:100%;border-collapse:collapse">
+      <thead><tr><th style="text-align:left">Item</th><th style="text-align:right">Qty</th><th style="text-align:right">Rate</th><th style="text-align:right">Total</th></tr></thead>
+      <tbody id="printBody"></tbody>
+    </table>
+    <hr style="margin:8px 0">
+    <div style="text-align:right">
+      <div>Subtotal: ₹ <span id="pSub">0.00</span></div>
+      <div>GST (5%): ₹ <span id="pGst">0.00</span></div>
+      <div>Discount: ₹ <span id="pDisc">0.00</span></div>
+      <h3>Grand Total: ₹ <span id="pGrand">0.00</span></h3>
+    </div>
+    <p style="margin-top:16px;font-size:13px">Thank you for shopping!</p>
+  </div>
+</div>
+
+<!-- Libraries (CDNs) -->
+<!-- jsPDF and html2canvas for PDF capture -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<!-- SheetJS for Excel -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<!-- QRCode.js (small) -->
+<script src="https://cdn.jsdelivr.net/gh/davidshimjs/qrcodejs/qrcode.min.js"></script>
+
+<script>
+/* -------------------------
+   Billing app with:
+   - PDF export (html2canvas + jsPDF)
+   - Excel export (SheetJS)
+   - QR code on receipt (QRCode.js)
+   ------------------------- */
+
+const PRODUCTS = [
+  { barcode: '8901234567012', name: 'Milk 1L', price: 55 },
+  { barcode: '8901234567029', name: 'Bread', price: 40 },
+  { barcode: '8901234567036', name: 'Rice 1kg', price: 65 },
+  { barcode: '8901234567043', name: 'Sugar 1kg', price: 48 },
+  { barcode: '8901234567050', name: 'Salt 1kg', price: 20 },
+  { barcode: '8901234567067', name: 'Eggs (6)', price: 45 },
+  { barcode: '8901234567074', name: 'Butter 100g', price: 55 },
+  { barcode: '8901234567081', name: 'Maggi Noodles', price: 14 },
+  { barcode: '8901234567098', name: 'Biscuit Packet', price: 30 },
+  { barcode: '8901234567104', name: 'Oil 1L', price: 135 }
+];
+
+let items = []; // {barcode,name,price,qty,total}
+const GST = 0.05;
+let billCounter = Number(localStorage.getItem('billCounter') || 0);
+
+// DOM refs
+const productSel = document.getElementById('product');
+const masterBody = document.querySelector('#master tbody');
+const barcodeInput = document.getElementById('barcode');
+const priceInput = document.getElementById('price');
+const qtyInput = document.getElementById('qty');
+const addBtn = document.getElementById('addBtn');
+const clearBtn = document.getElementById('clearBtn');
+const billBody = document.querySelector('#bill tbody');
+const subEl = document.getElementById('sub');
+const gstEl = document.getElementById('gst');
+const grandEl = document.getElementById('grand');
+const discountInput = document.getElementById('discount');
+
+const printBtn = document.getElementById('printBtn');
+const pdfBtn = document.getElementById('pdfBtn');
+const excelBtn = document.getElementById('excelBtn');
+const qrBtn = document.getElementById('qrBtn');
+
+// Print area refs
+const receipt = document.getElementById('receipt');
+const printBody = document.getElementById('printBody');
+const pSub = document.getElementById('pSub');
+const pGst = document.getElementById('pGst');
+const pDisc = document.getElementById('pDisc');
+const pGrand = document.getElementById('pGrand');
+const billNoEl = document.getElementById('billNo');
+const billDateEl = document.getElementById('billDate');
+const qrcodeDiv = document.getElementById('qrcode');
+
+function init(){
+  // populate product master table and select
+  masterBody.innerHTML = '';
+  productSel.innerHTML = '<option value="">-- Select product --</option>';
+  PRODUCTS.forEach(p=>{
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td style="font-size:13px">${p.barcode}</td><td>${p.name}</td><td style="text-align:right">${p.price.toFixed(2)}</td>`;
+    masterBody.appendChild(tr);
+
+    const opt = document.createElement('option');
+    opt.value = p.barcode;
+    opt.textContent = `${p.name} — ₹${p.price}`;
+    opt.dataset.price = p.price;
+    productSel.appendChild(opt);
+  });
+  render();
+}
+init();
+
+function findProduct(code){ return PRODUCTS.find(p=>String(p.barcode)===String(code)); }
+function fmt(n){ return Number(n).toFixed(2); }
+
+productSel.addEventListener('change', ()=>{
+  const code = productSel.value;
+  barcodeInput.value = code;
+  const p = findProduct(code);
+  priceInput.value = p ? p.price : '';
+  qtyInput.value = 1;
+});
+
+barcodeInput.addEventListener('change', ()=>{
+  const code = barcodeInput.value.trim();
+  if(!code) return;
+  const p = findProduct(code);
+  if(p){ productSel.value = p.barcode; priceInput.value = p.price; qtyInput.value=1; }
+  else { productSel.value=''; priceInput.value=''; }
+});
+
+addBtn.addEventListener('click', ()=>{
+  const code = barcodeInput.value.trim() || productSel.value;
+  if(!code){ alert('Enter barcode or select product'); return; }
+  const qty = Math.max(1, Number(qtyInput.value) || 1);
+  let price = Number(priceInput.value) || 0;
+  const prod = findProduct(code);
+  const name = prod ? prod.name : (productSel.selectedOptions[0]?.text || 'Unknown');
+  if(prod && (!price || price===0)) price = prod.price;
+  const total = Number((qty*price).toFixed(2));
+  const existing = items.find(it=>it.barcode===code);
+  if(existing){ existing.qty += qty; existing.total = Number((existing.qty*existing.price).toFixed(2)); }
+  else items.push({barcode: code, name, price: Number(price), qty: Number(qty), total});
+  // reset inputs
+  barcodeInput.value=''; productSel.value=''; priceInput.value=''; qtyInput.value=1;
+  render();
+});
+
+clearBtn.addEventListener('click', ()=>{
+  if(!confirm('Clear all items?')) return;
+  items=[]; render();
+});
+
+window.removeItem = function(barcode){
+  items = items.filter(it=>it.barcode!==barcode);
+  render();
+};
+window.editQty = function(barcode){
+  const it = items.find(x=>x.barcode===barcode);
+  if(!it) return;
+  const v = prompt(`Enter new quantity for ${it.name}`, it.qty);
+  const q = Number(v);
+  if(isNaN(q) || q<=0) return;
+  it.qty = q; it.total = Number((it.qty*it.price).toFixed(2)); render();
+};
+
+function render(){
+  // bill table
+  billBody.innerHTML = '';
+  let subtotal = 0;
+  items.forEach(it=>{
+    subtotal += it.total;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${it.name} <div style="font-size:12px;color:${getComputedStyle(document.documentElement).getPropertyValue('--muted')};">(${it.barcode})</div></td>
+                    <td>${it.qty}</td><td class="right">₹ ${fmt(it.price)}</td><td class="right">₹ ${fmt(it.total)}</td>
+                    <td style="text-align:right"><button class="ghost" onclick="editQty('${it.barcode}')">Edit</button>
+                    <button onclick="removeItem('${it.barcode}')">Remove</button></td>`;
+    billBody.appendChild(tr);
+  });
+  subtotal = Number(subtotal.toFixed(2));
+  const gst = Number((subtotal * GST).toFixed(2));
+  const discount = Number(discountInput.value) || 0;
+  const grand = Number((subtotal + gst - discount).toFixed(2));
+  subEl.textContent = fmt(subtotal);
+  gstEl.textContent = fmt(gst);
+  grandEl.textContent = fmt(grand);
+  // keep for exports
+  window._bill = { items: JSON.parse(JSON.stringify(items)), subtotal, gst, discount, grand };
+}
+
+// -------- PRINT (open print dialog; print stylesheet shows receipt) --------
+printBtn.addEventListener('click', ()=>{
+  prepareReceipt();
+  window.print();
+});
+
+// -------- PDF Export (html2canvas + jsPDF) --------
+pdfBtn.addEventListener('click', async ()=>{
+  prepareReceipt();
+  // show receipt element briefly to capture
+  receipt.style.display = 'block';
+  // html2canvas capture
+  const el = receipt;
+  const canvas = await html2canvas(el, { scale: 2 });
+  const imgData = canvas.toDataURL('image/png');
+  // create pdf
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ unit: 'pt', format: 'a4' });
+  const pdfWidth = pdf.internal.pageSize.getWidth();
+  const pdfHeight = pdf.internal.pageSize.getHeight();
+  // fit image into page, maintain aspect
+  const imgProps = { width: canvas.width, height: canvas.height };
+  const ratio = Math.min(pdfWidth / imgProps.width, pdfHeight / imgProps.height);
+  const w = imgProps.width * ratio;
+  const h = imgProps.height * ratio;
+  pdf.addImage(imgData, 'PNG', (pdfWidth - w) / 2, 20, w, h);
+  // save
+  billCounter++; localStorage.setItem('billCounter', billCounter);
+  const filename = `Bill-${String(billCounter).padStart(4,'0')}.pdf`;
+  pdf.save(filename);
+  // hide receipt again
+  receipt.style.display = 'none';
+  alert('PDF saved: ' + filename);
+});
+
+// -------- Excel Export (SheetJS) --------
+excelBtn.addEventListener('click', ()=>{
+  const data = window._bill || { items: [], subtotal:0, gst:0, discount:0, grand:0 };
+  // build worksheet rows
+  const rows = [];
+  rows.push(['Item','Barcode','Qty','Rate','Total']);
+  data.items.forEach(it => rows.push([it.name, it.barcode, it.qty, it.price, it.total]));
+  rows.push([]);
+  rows.push(['Subtotal', '', '', '', data.subtotal]);
+  rows.push(['GST (5%)', '', '', '', data.gst]);
+  rows.push(['Discount', '', '', '', data.discount]);
+  rows.push(['Grand Total', '', '', '', data.grand]);
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Bill');
+  const wbout = XLSX.write(wb, { bookType:'xlsx', type:'array' });
+  const blob = new Blob([wbout], { type:'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url;
+  billCounter++; localStorage.setItem('billCounter', billCounter);
+  a.download = `Bill-${String(billCounter).padStart(4,'0')}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+  alert('Excel exported.');
+});
+
+// -------- QR Generation & Receipt Prepare --------
+function prepareReceipt(){
+  const data = window._bill || { items: [], subtotal:0, gst:0, discount:0, grand:0 };
+  // populate print body
+  printBody.innerHTML = '';
+  data.items.forEach(it=>{
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td style="padding:6px 0">${it.name}</td><td style="text-align:right">${it.qty}</td><td style="text-align:right">₹ ${fmt(it.price)}</td><td style="text-align:right">₹ ${fmt(it.total)}</td>`;
+    printBody.appendChild(tr);
+  });
+  pSub.textContent = fmt(data.subtotal);
+  pGst.textContent = fmt(data.gst);
+  pDisc.textContent = fmt(data.discount);
+  pGrand.textContent = fmt(data.grand);
+  // bill number and date
+  billCounter = Number(localStorage.getItem('billCounter') || billCounter);
+  billNoEl.textContent = 'Bill No: ' + String(billCounter).padStart(4,'0');
+  const now = new Date();
+  billDateEl.textContent = 'Date: ' + now.toLocaleString();
+  // QR payload: JSON with billNo, date, grand
+  const payload = { billNo: String(billCounter).padStart(4,'0'), date: now.toISOString(), amount: data.grand };
+  // create QR
+  qrcodeDiv.innerHTML = ''; // clear
+  try{
+    new QRCode(qrcodeDiv, {
+      text: JSON.stringify(payload),
+      width: 100,
+      height: 100
+    });
+  }catch(e){ console.warn('QR error', e); }
+  // ensure receipt visible when capturing/printing
+  receipt.style.display = 'block';
+}
+
+// QR button (explicit)
+qrBtn.addEventListener('click', ()=>{
+  prepareReceipt();
+  alert('QR generated on receipt area. Use Print or Save as PDF.');
+});
+
+// Save bill as JSON (optional helper)
+function exportJSON(){
+  const data = window._bill || { items: [], subtotal:0, gst:0, discount:0, grand:0 };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type:'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = `Bill-${String(billCounter).padStart(4,'0')}.json`; document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// maintain bill data when discount changes
+discountInput.addEventListener('input', render);
+
+// initial render
+render();
+
+</script>
+</body>
+</html>
